@@ -1,0 +1,227 @@
+services:
+  # Kafka (No Zookeeper, KRaft mode)
+  kafka1:
+    image: confluentinc/cp-kafka:7.8.0
+    user: "root"
+    hostname: kafka1
+    container_name: kafka1
+    environment:
+      KAFKA_KRAFT_MODE: "true"  # Enabling KRaft mode (No Zookeeper)
+      KAFKA_LISTENER_SECURITY_PROTOCOL: PLAINTEXT
+      CLUSTER_ID: "cluster-id"
+      KAFKA_LISTENER_PORT: 9092
+      KAFKA_LISTENER_NAME_INTERNAL: INSIDE
+      KAFKA_LISTENER_INTERNAL_PORT: 9093
+      KAFKA_LISTENER_NAME_EXTERNAL: OUTSIDE
+      KAFKA_LISTENER_EXTERNAL_PORT: 9092
+      KAFKA_LISTENER_MODE: "independent"
+      KAFKA_LISTENER_NAME: INSIDE
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_NODE_ID: 1
+      KAFKA_BROKER_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka1:9093,2@kafka2:9093,3@kafka3:9093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka1:9092,CONTROLLER://kafka1:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka1:9092'  # This is where it should be defined only once
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    volumes:
+      - ./kafka1/data:/var/lib/kafka/data
+    networks:
+      - kafka-net
+
+  kafka2:
+    image: confluentinc/cp-kafka:7.8.0
+    user: "root"
+    hostname: kafka2
+    container_name: kafka2
+    environment:
+      KAFKA_KRAFT_MODE: "true"  # Enabling KRaft mode (No Zookeeper)
+      KAFKA_LISTENER_SECURITY_PROTOCOL: PLAINTEXT
+      CLUSTER_ID: "cluster-id"
+      KAFKA_LISTENER_PORT: 9092
+      KAFKA_LISTENER_NAME_INTERNAL: INSIDE
+      KAFKA_LISTENER_INTERNAL_PORT: 9093
+      KAFKA_LISTENER_NAME_EXTERNAL: OUTSIDE
+      KAFKA_LISTENER_EXTERNAL_PORT: 9092
+      KAFKA_LISTENER_MODE: "independent"
+      KAFKA_LISTENER_NAME: INSIDE
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_NODE_ID: 2
+      KAFKA_BROKER_ID: 2
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka1:9093,2@kafka2:9093,3@kafka3:9093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka2:9092,CONTROLLER://kafka2:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka2:9092'  # This is where it should be defined only once
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+    ports:
+      - "9094:9092"
+      - "9095:9093"
+    volumes:
+      - ./kafka2/data:/var/lib/kafka/data
+    networks:
+      - kafka-net
+
+  kafka3:
+    image: confluentinc/cp-kafka:7.8.0
+    user: "root"
+    hostname: kafka3
+    container_name: kafka3
+    environment:
+      KAFKA_KRAFT_MODE: "true"  # Enabling KRaft mode (No Zookeeper)
+      KAFKA_LISTENER_SECURITY_PROTOCOL: PLAINTEXT
+      CLUSTER_ID: "cluster-id"
+      KAFKA_LISTENER_PORT: 9092
+      KAFKA_LISTENER_NAME_INTERNAL: INSIDE
+      KAFKA_LISTENER_INTERNAL_PORT: 9093
+      KAFKA_LISTENER_NAME_EXTERNAL: OUTSIDE
+      KAFKA_LISTENER_EXTERNAL_PORT: 9092
+      KAFKA_LISTENER_MODE: "independent"
+      KAFKA_LISTENER_NAME: INSIDE
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_NODE_ID: 3
+      KAFKA_BROKER_ID: 3
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka1:9093,2@kafka2:9093,3@kafka3:9093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka3:9092,CONTROLLER://kafka3:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka3:9092'  # This is where it should be defined only once
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+    ports:
+      - "9096:9092"
+      - "9097:9093"
+    volumes:
+      - ./kafka3/data:/var/lib/kafka/data
+    networks:
+      - kafka-net
+
+  # Spark Master
+  spark-master:
+    image: apache/spark-py:v3.3.0
+    ports:
+      - "7077:7077"  # Spark master communication port
+      - "8080:8080"  # Spark UI port
+    environment:
+      #- SPARK_LOCAL_IP=spark-master  # Set the IP of the Spark master
+      - SPARK_MASTER="spark://spark-master:7077"
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_MODE=master  # Set this service as Spark master
+    networks:
+      - spark-net
+      - kafka-net
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master  # This ensures the master is started with the correct command.
+
+  spark-worker-a:
+    image: apache/spark-py:v3.3.0
+    user: "root" 
+    depends_on:
+      - spark-master  # Ensure the master is up before the worker starts
+    deploy:
+      replicas: 2
+    environment:
+      - SPARK_MASTER=spark://spark-master:7077  # Connect to the master
+      - SPARK_MODE=worker  # Set this service as a Spark worker
+    networks:
+      - spark-net
+      - kafka-net
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077  # This makes it a worker that connects to the master.
+
+
+  # Flink (Python version)
+  pyflink:
+    image: flink:2.0.0
+    environment:
+      - FLINK_JOB_MANAGER_RPC_ADDRESS=flink-jobmanager
+    ports:
+      - "8081:8081"  # Expose Flink UI
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    networks:
+      - flink-net
+    command: jobmanager  # Specify the entry point as 'jobmanager'
+
+  # Producer (Python)
+  producer:
+    build:
+      context: ./producer
+    environment:
+      - KAFKA_BROKER=kafka1:9092
+      - KAFKA_TOPIC=source-topic
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    command: python producer.py
+    networks:
+      - kafka-net
+
+  flink-consumer:
+    build:
+      context: ./flink
+    environment:
+      - KAFKA_BROKER=kafka1:9092
+      - KAFKA_TOPIC=source-topic
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    command: python pyflink_job.py
+    networks:
+      - kafka-net
+      - flink-net
+
+  spark-consumer:
+    build:
+      context: ./spark
+    environment:
+      - KAFKA_BROKER=kafka1:9092
+      - KAFKA_TOPIC=source-topic
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    networks:
+      - kafka-net
+      - spark-net
+
+  # Consumer (Python, for real-time plotting)
+  consumer:
+    build:
+      context: ./consumer
+    environment:
+      - KAFKA_BROKER=kafka1:9092
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    command: python consumer.py
+    networks:
+      - kafka-net
+    ports:
+    - "8050:8050"
+
+networks:
+  kafka-net:
+  spark-net:
+  flink-net:
