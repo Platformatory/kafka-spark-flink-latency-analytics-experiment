@@ -1,5 +1,5 @@
 FROM openjdk:17.0.1-jdk-slim
-
+# Updated Version
 # Install Python 3.10 and pip
 RUN apt-get update && apt-get install -y \
     python3 python3-pip procps curl openjdk-17-jdk && \
