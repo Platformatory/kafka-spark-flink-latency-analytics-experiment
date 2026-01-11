@@ -1,16 +1,16 @@
-FROM openjdk:11-slim
+FROM openjdk:17.0.1-jdk-slim
 
 # Install Python 3.10 and pip
 RUN apt-get update && apt-get install -y \
-    python3 python3-pip procps curl openjdk-11-jdk && \
+    python3 python3-pip procps curl openjdk-17-jdk && \
     ln -sf /usr/bin/python3 /usr/bin/python && \
     rm -rf /var/lib/apt/lists/*
 
 # Verify Java installation
 RUN java -version
-RUN ls -l /usr/lib/jvm/java-11-openjdk-amd64/bin/java
+RUN ls -l /usr/lib/jvm/java-17-openjdk-amd64/bin/java
 
-ENV JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ENV PATH=$JAVA_HOME/bin:$PATH
 
 # Install pyspark and kafka-python
