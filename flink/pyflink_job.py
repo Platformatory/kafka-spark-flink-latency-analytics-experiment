@@ -1,130 +1,107 @@
 import time
+import requests
 from datetime import datetime, timezone
-from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.kafka import KafkaSource, KafkaSink, KafkaRecordSerializationSchema
-from pyflink.datastream.formats.json import JsonRowDeserializationSchema, JsonRowSerializationSchema
-from pyflink.common.typeinfo import Types
-from pyflink.datastream import RuntimeExecutionMode
-from pyflink.datastream.connectors.kafka import KafkaOffsetsInitializer
-from pyflink.common import WatermarkStrategy
-from pyflink.common import Row
-from kafka import KafkaConsumer, KafkaAdminClient
-from kafka.errors import NoBrokersAvailable
 
-# Retry mechanism to check Kafka broker availability
-def check_kafka_availability(broker, topic):
+from pyflink.datastream import StreamExecutionEnvironment, RuntimeExecutionMode
+from pyflink.datastream.connectors.kafka import KafkaSource, KafkaSink, KafkaRecordSerializationSchema, KafkaOffsetsInitializer
+from pyflink.datastream.functions import MapFunction
+from pyflink.common import Types
+from pyflink.datastream.formats.avro import AvroRowDeserializationSchema, AvroRowSerializationSchema
+
+from confluent_kafka.admin import AdminClient
+
+# ------------------- CONFIG -------------------
+KAFKA_BROKER        = "kafka1:9092"
+SOURCE_TOPIC        = "source-topic"
+SINK_TOPIC          = "processed-topic-2"
+SCHEMA_REGISTRY_URL = "http://schema-registry:8081"
+GROUP_ID            = "flink-avro-group"
+
+# ------------------- 1. Wait Kafka -------------------
+def check_kafka(broker, topic):
     while True:
         try:
-            print(f"Checking Kafka broker at {broker} for topic {topic}...")
-            # Create a Kafka AdminClient to describe topics and check availability
-            admin_client = KafkaAdminClient(bootstrap_servers=broker)
-            # Describe topics to see if the topic exists
-            topics = admin_client.list_topics()
-            if topic in topics:
-                print(f"Kafka broker at {broker} is available and topic {topic} exists.")
-                break  # Topic exists, exit loop
-            else:
-                print(f"Topic {topic} does not exist on broker {broker}. Retrying in 1 second...")
-                time.sleep(1)
-            admin_client.close()
-        except NoBrokersAvailable:
-            print("Kafka broker not available. Retrying in 1 second...")
-            time.sleep(1)  # Wait before retrying
+            admin = AdminClient({"bootstrap.servers": broker})
+            meta  = admin.list_topics(timeout=5)
+            if topic in meta.topics:
+                print(f"✅ Broker + topic '{topic}' ready")
+                return
         except Exception as e:
-            print(f"Error while checking Kafka: {e}. Retrying in 1 second...")
-            time.sleep(1)
+            print(f"⏳ Kafka not ready: {e}")
+        time.sleep(2)
 
-# Sleep for 10 seconds to give Kafka time to initialize (optional in this case)
-# time.sleep(10)
+# ------------------- 2. Fetch schema -------------------
+def fetch_schema(subject):
+    while True:
+        try:
+            r = requests.get(f"{SCHEMA_REGISTRY_URL}/subjects/{subject}/versions/latest", timeout=5)
+            if r.status_code == 200:
+                print(f"✅ Schema '{subject}' ready")
+                return r.json()["schema"]
+        except Exception:
+            pass
+        print(f"⏳ Waiting for schema '{subject}' ...")
+        time.sleep(5)
 
-# Check Kafka availability before setting up Flink job
-KAFKA_BROKER = "kafka1:9092"
-KAFKA_TOPIC = "source-topic"
-check_kafka_availability(KAFKA_BROKER, KAFKA_TOPIC)
+check_kafka(KAFKA_BROKER, SOURCE_TOPIC)
 
-# Set up the Flink stream execution environment
+source_schema_str = fetch_schema(f"{SOURCE_TOPIC}-value")
+sink_schema_str   = fetch_schema(f"{SINK_TOPIC}-value")
+
+# ------------------- 3. Flink env -------------------
 env = StreamExecutionEnvironment.get_execution_environment()
-env.add_jars("file:///app/libs/flink-connector-kafka-4.0.1-2.0.jar")
-env.add_jars("file:///app/libs/kafka-clients-4.1.0.jar")
-env.set_runtime_mode(RuntimeExecutionMode.STREAMING)  # Set to streaming mode
-env.set_parallelism(1)  # Set parallelism to 1 for simplicity
+env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
+env.set_parallelism(1)
 
-# Define Row Type Information (modify these fields as per your actual data structure)
-row_type_info = Types.ROW_NAMED(
-    ['id', 'first_name', 'last_name', 'value1', 'value2', 'timestamp'], 
-    [Types.STRING(), Types.STRING(), Types.STRING(), Types.INT(), Types.INT(), Types.STRING()]
-)
-
-# Define the JSON Deserialization Schema for reading data from Kafka
-json_format = JsonRowDeserializationSchema.builder().type_info(row_type_info).build()
-
-# Kafka Source (reading from 'source-topic')
-source = KafkaSource.builder() \
-    .set_bootstrap_servers(KAFKA_BROKER) \
-    .set_topics(KAFKA_TOPIC) \
-    .set_group_id("my-group") \
-    .set_starting_offsets(KafkaOffsetsInitializer.earliest()) \
-    .set_value_only_deserializer(json_format) \
+# ------------------- 4. Avro schemas (Java-backed) -------------------
+source_deser = AvroRowDeserializationSchema.builder() \
+    .set_schema_string(source_schema_str) \
     .build()
 
-# Create a data stream from the Kafka source
+sink_ser = AvroRowSerializationSchema.builder() \
+    .set_schema_string(sink_schema_str) \
+    .build()
+
+# ------------------- 5. Kafka Source -------------------
+kafka_source = KafkaSource.builder()\
+    .set_bootstrap_servers(KAFKA_BROKER)\
+    .set_topics(SOURCE_TOPIC)\
+    .set_group_id(GROUP_ID)\
+    .set_starting_offsets(KafkaOffsetsInitializer.earliest())\
+    .set_value_only_deserializer(source_deser)\
+    .build()
+
 ds = env.from_source(
-    source, 
-    WatermarkStrategy.no_watermarks(),  # No watermarks for simplicity
-    "Kafka Source"
+    kafka_source,
+    watermark_strategy=None,
+    source_name="Kafka Avro Source"
 )
 
-# Process the data (convert the row into the required format)
-def process_row(row):
-    id_value = row[0]
-    first_name = row[1]
-    last_name = row[2]
-    value1 = row[3]
-    value2 = row[4]
-    timestamp = row[5]  # Extract 'timestamp' from the source record
-    
-    # Create the new fields
-    full_name = f"{first_name} {last_name}"
-    total_value = value1 + value2
-    processed_timestamp = datetime.now(timezone.utc).isoformat()  # Current UTC time
-    source_timestamp = timestamp  # Use the 'timestamp' from the source Kafka record
+# ------------------- 6. MapFunction -------------------
+class TransformMap(MapFunction):
+    def map(self, record):
+        return {
+            "id": str(record.get("id")),
+            "full_name": f"{record.get('first_name')} {record.get('last_name')}",
+            "total_value": int(record.get("value1")) + int(record.get("value2")),
+            "processed_timestamp": datetime.now(timezone.utc).isoformat(),
+            "source_timestamp": record.get("timestamp")
+        }
 
-    # Return a Row including the new 'source_timestamp'
-    return Row(id_value, full_name, total_value, processed_timestamp, source_timestamp)
+ds = ds.map(TransformMap(), output_type=Types.MAP(Types.STRING(), Types.STRING()))
 
-# Apply the 'process_row' transformation and update the output type
-ds = ds.map(
-    process_row, 
-    output_type=Types.ROW([Types.STRING(), Types.STRING(), Types.INT(), Types.STRING(), Types.STRING()])
-)
-
-# Define Row Type Information for Kafka Sink
-sink_row_type_info = Types.ROW_NAMED(
-    ['id', 'full_name', 'total_value', 'processed_timestamp', 'source_timestamp'], 
-    [Types.STRING(), Types.STRING(), Types.INT(), Types.STRING(), Types.STRING()]
-)
-
-# Define the JSON Serialization Schema for writing to Kafka
-json_sink_format = JsonRowSerializationSchema.builder().with_type_info(sink_row_type_info).build()
-
-# Kafka Sink (writing to 'processed-topic-2')
-MY_SINK_TOPIC = "processed-topic-2"
-MY_BOOTSTRAP_SERVERS = KAFKA_BROKER
-
-# Set up the Kafka Sink with the JSON serialization schema
-record_serializer = KafkaRecordSerializationSchema.builder() \
-    .set_topic(MY_SINK_TOPIC) \
-    .set_value_serialization_schema(json_sink_format) \
+# ------------------- 7. Kafka Sink -------------------
+record_serializer = KafkaRecordSerializationSchema.builder()\
+    .set_topic(SINK_TOPIC)\
+    .set_value_serialization_schema(sink_ser)\
     .build()
 
-# Set up the Kafka Sink with the record serializer
-sink = KafkaSink.builder() \
-    .set_bootstrap_servers(MY_BOOTSTRAP_SERVERS) \
-    .set_record_serializer(record_serializer) \
+kafka_sink = KafkaSink.builder()\
+    .set_bootstrap_servers(KAFKA_BROKER)\
+    .set_record_serializer(record_serializer)\
     .build()
 
-# Write the processed data to Kafka
-ds.sink_to(sink)
+ds.sink_to(kafka_sink)
 
-# Execute the job
-env.execute("Flink Kafka DataStream Job")
+# ------------------- 8. Execute -------------------
+env.execute("Flink Java-backed Avro Job")

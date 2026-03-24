@@ -5,6 +5,6 @@ WORKDIR /app
 
 COPY producer.py .
 
-RUN pip install kafka-python
+RUN pip install confluent-kafka[avro]
 
 CMD ["python", "producer.py"]
