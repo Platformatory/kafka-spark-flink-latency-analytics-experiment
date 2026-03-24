@@ -1,58 +1,68 @@
+#!/usr/bin/env python3
 import time
-import json
-from kafka import KafkaProducer
-from kafka.errors import NoBrokersAvailable  # Import the specific error
-import random
 import uuid
+import random
 from datetime import datetime
+import requests
+from confluent_kafka import Producer
+from confluent_kafka.schema_registry import SchemaRegistryClient
+from confluent_kafka.schema_registry.avro import AvroSerializer
+from confluent_kafka.serialization import SerializationContext, MessageField
 
-KAFKA_BROKER = 'kafka1:9092'
-KAFKA_TOPIC = 'source-topic'
+SCHEMA_REGISTRY_URL = "http://schema-registry:8081"
+KAFKA_BROKER = "kafka1:9092"
+SOURCE_TOPIC = "source-topic"
 
-first_names = ["John", "Jane", "Alice", "Bob", "Charlie", "David", "Emma", "Grace", "Hannah", "Ivy"]
-last_names = ["Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Martinez", "Hernandez", "Lopez", "Miller"]
+# Wait for Schema Registry and fetch actual schema string
+def get_schema(subject_name):
+    while True:
+        try:
+            resp = requests.get(f"{SCHEMA_REGISTRY_URL}/subjects/{subject_name}/versions/latest")
+            if resp.status_code == 200:
+                print(f"✅ Schema '{subject_name}' ready")
+                return resp.json()["schema"]
+        except:
+            pass
+        print("⏳ Waiting for Schema Registry...")
+        time.sleep(5)
 
-# Simple data generator
-def generate_data():
-    first_name = random.choice(first_names)
-    last_name = random.choice(last_names)
-    return {
+schema_str = get_schema("source-topic-value")
+
+# Schema Registry client
+schema_client = SchemaRegistryClient({"url": SCHEMA_REGISTRY_URL})
+
+# Pass the actual schema string to AvroSerializer
+avro_serializer = AvroSerializer(schema_client, schema_str)
+
+# Kafka producer config
+producer_conf = {'bootstrap.servers': KAFKA_BROKER, 'linger.ms': 1}
+producer = Producer(producer_conf)
+
+def delivery_report(err, msg):
+    if err:
+        print(f"❌ Delivery failed: {err}")
+    else:
+        print(f"✅ Delivered to {msg.topic()} [{msg.partition()}] @ {msg.offset()}")
+
+def produce_record():
+    first_names = ["John", "Jane", "Alice", "Bob"]
+    last_names = ["Smith", "Johnson", "Williams", "Brown"]
+
+    record = {
         'id': str(uuid.uuid4()),
-        'first_name': first_name,
-        'last_name': last_name,
+        'first_name': random.choice(first_names),
+        'last_name': random.choice(last_names),
         'value1': random.randint(1, 100),
         'value2': random.randint(1, 100),
-        'timestamp': datetime.utcnow().isoformat()  # Use UTC timestamp
+        'timestamp': datetime.utcnow().isoformat()
     }
 
-# Function to create a Kafka producer and check Kafka broker availability
-def create_kafka_producer():
-    producer = None
-    while producer is None:
-        try:
-            print("Checking Kafka broker availability...")
-            producer = KafkaProducer(
-                bootstrap_servers=KAFKA_BROKER,
-                value_serializer=lambda v: json.dumps(v).encode('utf-8')
-            )
-            # Try a simple connection (optional, but ensures it's working)
-            producer.partitions_for(KAFKA_TOPIC)
-            print("Kafka broker is available. Producer created successfully.")
-        except NoBrokersAvailable as e:
-            print(f"Kafka connection failed: {e}. No brokers available. Retrying in 1 second...")
-            time.sleep(1)  # Wait before retrying
-        except Exception as e:
-            print(f"Kafka connection failed: {e}. Retrying in 1 second...")
-            time.sleep(1)  # Wait before retrying
-    return producer
-
-# Produce data at high rate
-def produce_data(producer):
-    for i in range(10000000):  # Generate 10M records
-        data = generate_data()
-        producer.send(KAFKA_TOPIC, key=str(i).encode('utf-8'), value=data)
-        time.sleep(0.0001)  # Simulate high rate of data
+    serialized = avro_serializer(record, SerializationContext(SOURCE_TOPIC, MessageField.VALUE))
+    producer.produce(topic=SOURCE_TOPIC, value=serialized, callback=delivery_report)
+    producer.poll(0)
 
 if __name__ == "__main__":
-    producer = create_kafka_producer()  # Initial Kafka connection check
-    produce_data(producer)  # Start producing data once Kafka is ready
+    print("🚀 Starting Avro Producer...")
+    while True:
+        produce_record()
+        time.sleep(0.01)

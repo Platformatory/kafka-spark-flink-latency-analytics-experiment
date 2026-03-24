@@ -30,6 +30,7 @@ services:
       KAFKA_DEFAULT_REPLICATION_FACTOR: 3
       KAFKA_MIN_INSYNC_REPLICAS: 2
       KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
     ports:
       - "9092:9092"
       - "9093:9093"
@@ -68,6 +69,7 @@ services:
       KAFKA_DEFAULT_REPLICATION_FACTOR: 3
       KAFKA_MIN_INSYNC_REPLICAS: 2
       KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
     ports:
       - "9094:9092"
       - "9095:9093"
@@ -106,11 +108,46 @@ services:
       KAFKA_DEFAULT_REPLICATION_FACTOR: 3
       KAFKA_MIN_INSYNC_REPLICAS: 2
       KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: 'LogAppendTime'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
     ports:
       - "9096:9092"
       - "9097:9093"
     volumes:
       - ./kafka3/data:/var/lib/kafka/data
+    networks:
+      - kafka-net
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:8.0.3
+    hostname: schema-registry
+    ports:
+      - "8082:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: 'schema-registry'
+      SCHEMA_REGISTRY_LISTENERS: 'http://0.0.0.0:8081'
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'kafka1:9092,kafka2:9092,kafka3:9092'
+    depends_on:
+      - kafka1
+      - kafka2
+      - kafka3
+    networks:
+      - kafka-net
+      - spark-net
+
+
+  schema-init:
+    image: confluentinc/cp-schema-registry:7.8.0
+    command: |
+      sh -c "
+        python3 -m pip install --upgrade pip &&
+        python3 -m pip install requests &&
+        python3 /app/init-schema.py
+      "
+    volumes:
+      - ./init-schema/init-schema.py:/app/init-schema.py
+    depends_on:
+      - schema-registry
+      - kafka1
     networks:
       - kafka-net
 
@@ -157,6 +194,7 @@ services:
       - kafka1
       - kafka2
       - kafka3
+      - schema-registry
     networks:
       - flink-net
     command: jobmanager  # Specify the entry point as 'jobmanager'
@@ -172,6 +210,7 @@ services:
       - kafka1
       - kafka2
       - kafka3
+      - schema-registry
     command: python producer.py
     networks:
       - kafka-net
@@ -201,6 +240,7 @@ services:
       - kafka1
       - kafka2
       - kafka3
+      - schema-registry
     networks:
       - kafka-net
       - spark-net
